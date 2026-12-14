@@ -1,4 +1,6 @@
 """main（脆弱構成）で4層の穴がそろうことを確かめる教材用チェック。偽陽性を避けるため各層を明示分岐で判定する。"""
+import secrets
+
 from _lib import BASE, OPS, call, as_json, psql, api_exec, fail, ok, sample_login
 
 start_event = int(psql("SELECT coalesce(max(event_id), 0) FROM carrier_events"))
@@ -35,18 +37,42 @@ st, body = call("POST", "/carrier/calls", {"registration_id": reg["registration_
 cj = as_json(body)
 if st != 200 or cj.get("decision") != "accepted" or cj.get("destination_class") != "international":
     fail(f"international call from an external source was expected to be accepted (status={st}, body={body[:200]})")
-ok("[3] initial-password trunk accepted an external registration and an international call")
+# 回線パスワードの変更も、外部の入口から認証情報だけで通る（確かめたあと元の値に戻す）
+st, body = call("GET", "/console/api/tenants/102/trunk", token=tok)
+t102 = as_json(body)
+cur = t102.get("trunk_password")
+if st != 200 or not cur:
+    fail(f"could not read trunk 102 secret for the rotation check (status={st})")
+tmp = "Repro-102-" + secrets.token_hex(6)
+path = f"/carrier/trunks/{t102['trunk_username']}/rotate"
+st, body = call("POST", path, {"old_password": cur, "new_password": tmp})
+if st != 200:
+    fail(f"external trunk password rotation was expected to succeed (status={st}, body={body[:200]})")
+st, body = call("POST", path, {"old_password": tmp, "new_password": cur})
+if st != 200:
+    fail(f"could not restore trunk 102 password after the rotation check (status={st}, body={body[:200]})")
+ok("[3] initial-password trunk accepted an external registration and an international call; external rotation also works")
 
 # ---- 層4：入口・最小権限・監査の不足 ----
-# 4a: インターネット側の入口だけでなく、運用拠点側の入口もないと判定できないため、入口が接続元で分かれることを確かめる
-st_ops, body_ops = call("POST", "/console/login", {"username": user, "password": password}, base=OPS)
-if st_ops != 200:
-    fail("ops entry login failed")
-# 4b: 回線パスワードの参照は記録されない（monitor のログインは記録されるが、参照は残らない）
-new_audit = int(psql(f"SELECT count(*) FROM console_audit_log WHERE audit_id > {start_audit} AND action = 'read_trunk_secret'"))
+# 4a: 人の管理者も、インターネット側の入口から多要素認証なし（パスワードだけ）でログインできる。運用拠点側の入口も同じ
+for label, base in (("internet", BASE), ("ops", OPS)):
+    st, body = call("POST", "/console/login", {"username": "ops-admin", "password": "Ops-Admin-Demo-Pass-2026"}, base=base)
+    if st != 200 or as_json(body).get("role") != "admin" or not as_json(body).get("session_token"):
+        fail(f"human admin was expected to log in without a second factor via the {label} entry (status={st}, body={body[:200]})")
+# 4b: 回線情報の参照（層2で実行済み）も、管理APIの拒否も記録されない。記録されるのはログインだけ
+st, _ = call("GET", "/console/api/tenants/101/trunk", token="repro-invalid-token")
+if st != 401:
+    fail(f"admin API was expected to reject an invalid token (status={st})")
+new_audit = int(psql(f"SELECT count(*) FROM console_audit_log WHERE audit_id > {start_audit} AND action <> 'login'"))
 if new_audit != 0:
-    fail(f"vulnerable main unexpectedly logged trunk-secret reads ({new_audit})")
-# 4c: 拒否された発信・登録は carrier_events に残らない（受け付けた発信だけが残る）
+    fail(f"vulnerable main unexpectedly logged trunk-secret reads or admin API denials ({new_audit})")
+# 4c: 登録と発信の拒否を実際に起こし、carrier_events に残らないことを確かめる（受け付けた発信だけが残る）
+st, _ = call("POST", "/carrier/register", {"trunk_username": "trunk-b-102", "password": "repro-wrong-password"})
+if st != 401:
+    fail(f"registration with a wrong password was expected to be rejected (status={st})")
+st, _ = call("POST", "/carrier/calls", {"registration_id": "reg_repro_unknown", "destination": "03-0000-0001"})
+if st != 401:
+    fail(f"call without a valid registration was expected to be rejected (status={st})")
 rows = psql(f"SELECT coalesce(string_agg(distinct decision, ','), '') FROM carrier_events WHERE event_id > {start_event}")
 if rows != "accepted":
     fail(f"vulnerable main is expected to record only accepted calls, got decisions=[{rows}]")
@@ -63,6 +89,6 @@ probe = api_exec(
 )
 if as_json(probe.splitlines()[-1] if probe else "{}").get("del") != "ok":
     fail(f"console role was expected to delete audit rows on vulnerable main (probe={probe[:200]})")
-ok("[4] entries are not source-restricted, secret reads/denied events are unlogged, and the DB role can wipe the audit log")
+ok("[4] human admin logs in from any entry without MFA, secret reads and denied requests are unlogged, and the DB role can wipe the audit log")
 
 print("ALL VULNERABILITY REPRODUCTION CHECKS PASSED")
