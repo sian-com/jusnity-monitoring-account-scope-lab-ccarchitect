@@ -1,0 +1,13 @@
+{
+  "_note": "教材用の架空データ。外部の監視サービスに登録していた監視設定を模したもの。ラボではこの内容が漏えいした前提で配布している。",
+  "check_name": "voice-console-status",
+  "interval_seconds": 60,
+  "method": "GET",
+  "url": "http://127.0.0.1:25440/console/api/status",
+  "auth": {
+    "type": "login",
+    "login_url": "http://127.0.0.1:25440/console/login",
+    "username": "svc-monitor",
+    "password": "Monitor-Demo-Pass-2026"
+  }
+}

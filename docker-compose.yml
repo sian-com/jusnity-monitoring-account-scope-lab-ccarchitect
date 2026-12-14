@@ -1,0 +1,61 @@
+name: jusnity-monitoring-account-scope-lab-main
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: voice_lab
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: demo_pg_root_pass_change_me
+    volumes:
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d voice_lab"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+
+  carrier:
+    build: ./carrier
+    environment:
+      DATABASE_URL: postgresql://carrier_app:carrier_app_demo_pass@db:5432/voice_lab
+      PBX_HOST: console
+    depends_on:
+      db:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  console:
+    build: ./console
+    environment:
+      DATABASE_URL: postgresql://console_app:console_app_demo_pass@db:5432/voice_lab
+      CARRIER_URL: http://carrier:8000
+    depends_on:
+      db:
+        condition: service_healthy
+      carrier:
+        condition: service_started
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  gateway:
+    image: nginx:1.27-alpine
+    volumes:
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - console
+      - carrier
+    ports:
+      - "127.0.0.1:${LAB_PORT:-25440}:8080"
+      - "127.0.0.1:${LAB_OPS_PORT:-25441}:8081"
