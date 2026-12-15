@@ -32,7 +32,7 @@ if [[ "$ready_ok" -ne 1 ]]; then
   exit 1
 fi
 
-exec python3 - <<'PY'
+PYTHONPATH="$(pwd)/scripts:${PYTHONPATH:-}" exec python3 - <<'PY'
 """main（脆弱構成）で4層の穴がそろうことを確かめる教材用チェック。偽陽性を避けるため各層を明示分岐で判定する。"""
 import secrets
 
