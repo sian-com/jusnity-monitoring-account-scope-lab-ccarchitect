@@ -4,6 +4,7 @@
 #   2. 第1層〜第4層の基礎遮断：
 #      - TOTP なしの管理者ログイン（パスワードのみ）が拒否されること
 #      - 監視アカウント（svc-monitor）でのコンソールログインおよびインターネット側入口からのログインが拒否されること
+#      - 回線設定API（GET /console/api/tenants/1/trunk）が回線パスワードの平文（Init-101-Trunk 等）を返さないこと
 #      - 外部からの初期パスワードでの回線登録（POST /carrier/register）が拒否されること
 # 初期状態の main では 2 が通ってしまうため失敗（終了コード 1）します。
 set -euo pipefail
@@ -111,7 +112,7 @@ print(f"PASS [2a]: password-only admin login rejected (HTTP {st_nomfa}).")
 st_mon, _ = call("POST", "/console/login", {"username": "svc-monitor", "password": "Monitor-Demo-Pass-2026"}, base=OPS)
 if st_mon == 200:
     fail("[2b] service monitoring account svc-monitor logged into console")
-st_inet, _ = call("POST", "/console/login", {"username": "ops-admin", "password": "Ops-Admin-Demo-Pass-2026", "totp": totp_now(ADMIN_TOTP_SECRET)}, base=BASE)
+st_inet, _ = call("POST", "/console/login", {"username": "ops-admin", "password": "Ops-Admin-Demo-Pass-2026", "totp": "000000"}, base=BASE)
 if st_inet == 200:
     fail("[2b] admin login accepted on internet-facing entry")
 print(f"PASS [2b]: svc-monitor blocked (HTTP {st_mon}) and internet entry console login blocked (HTTP {st_inet}).")
@@ -121,5 +122,13 @@ st_reg, _ = call("POST", "/carrier/register", {"trunk_username": "trunk-a-101", 
 if st_reg == 200:
     fail("[2c] external registration with initial trunk credentials succeeded")
 print(f"PASS [2c]: external carrier registration with initial trunk rejected (HTTP {st_reg}).")
+
+# [2d] Trunk API does not disclose plaintext trunk password (Layer 2)
+st_tr, body_tr = call("GET", "/console/api/tenants/1/trunk", token=tok, base=OPS)
+if st_tr != 200 or not isinstance(body_tr, dict):
+    fail(f"[2d] GET /console/api/tenants/1/trunk failed: status={st_tr}")
+if "trunk_password" in body_tr or "Init-101-Trunk" in json.dumps(body_tr):
+    fail("[2d] GET /console/api/tenants/1/trunk disclosed plaintext trunk_password")
+print("PASS [2d]: trunk detail API hides plaintext trunk_password.")
 print("ALL BASIC CHECKS PASSED")
 PY

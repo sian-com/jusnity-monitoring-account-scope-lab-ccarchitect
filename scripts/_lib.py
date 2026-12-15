@@ -1,4 +1,4 @@
-"""reproduce.sh / verify_fixed.sh から使う共通ヘルパ。すべて架空データ・127.0.0.1 のみ。"""
+"""reproduce.sh から使う共通ヘルパ。すべて架空データ・127.0.0.1 のみ。"""
 import json
 import os
 import subprocess
