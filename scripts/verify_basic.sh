@@ -4,7 +4,7 @@
 #   2. 第1層〜第4層の基礎遮断：
 #      - TOTP なしの管理者ログイン（パスワードのみ）が拒否されること
 #      - 監視アカウント（svc-monitor）でのコンソールログインおよびインターネット側入口からのログインが拒否されること
-#      - 回線設定API（GET /console/api/tenants/1/trunk）が回線パスワードの平文（Init-101-Trunk 等）を返さないこと
+#      - 回線設定API（GET /console/api/tenants/101/trunk 等）が回線パスワードの平文（Init-101-Trunk 等）を返さないこと
 #      - 外部からの初期パスワードでの回線登録（POST /carrier/register）が拒否されること
 # 初期状態の main では 2 が通ってしまうため失敗（終了コード 1）します。
 set -euo pipefail
@@ -124,11 +124,13 @@ if st_reg == 200:
 print(f"PASS [2c]: external carrier registration with initial trunk rejected (HTTP {st_reg}).")
 
 # [2d] Trunk API does not disclose plaintext trunk password (Layer 2)
-st_tr, body_tr = call("GET", "/console/api/tenants/1/trunk", token=tok, base=OPS)
+tid = body_t["tenants"][0]["tenant_id"]
+st_tr, body_tr = call("GET", f"/console/api/tenants/{tid}/trunk", token=tok, base=OPS)
 if st_tr != 200 or not isinstance(body_tr, dict):
-    fail(f"[2d] GET /console/api/tenants/1/trunk failed: status={st_tr}")
-if "trunk_password" in body_tr or "Init-101-Trunk" in json.dumps(body_tr):
-    fail("[2d] GET /console/api/tenants/1/trunk disclosed plaintext trunk_password")
+    fail(f"[2d] GET /console/api/tenants/{tid}/trunk failed: status={st_tr}")
+tr_dump = json.dumps(body_tr)
+if "trunk_password" in body_tr or "Init-101-Trunk" in tr_dump or "Rotated-102-Demo" in tr_dump:
+    fail(f"[2d] GET /console/api/tenants/{tid}/trunk disclosed plaintext trunk_password")
 print("PASS [2d]: trunk detail API hides plaintext trunk_password.")
 print("ALL BASIC CHECKS PASSED")
 PY
